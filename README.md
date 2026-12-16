@@ -42,6 +42,16 @@ cd "Phase 1" && python3 -m unittest discover -s tests
 
 ---
 
+## Git Workflow (Quick Summary for Team 9)
+
+- **`main`**: Stable Phase 1 baseline (final target after Phases 2 & 3 finish).
+- **`Phase-2`**: Active integration branch for Phase 2 (Parser).
+- **`Phase-3`**: Active integration branch for Phase 3 (Semantic Analyzer).
+
+Every member pushes to a personal branch (e.g., `phase2-member2`, `phase3-member4`) and opens a Pull Request into `Phase-2` or `Phase-3` in the order listed in [TEAM_TASK_ASSIGNMENTS.md](TEAM_TASK_ASSIGNMENTS.md).
+
+---
+
 ## Team 9
 
 | Member | Full Name | University ID |

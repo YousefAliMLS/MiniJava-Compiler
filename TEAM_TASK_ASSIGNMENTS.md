@@ -139,29 +139,81 @@ To prevent merge conflicts, only two files are shared between two members:
 
 ---
 
-## 4. Git Branching & Submission Workflow
+## 4. Git Branching & Exact Push Workflow (How Every Member Works)
 
-The repository uses three main branches:
-- **`main`**: Contains the stable Phase 1 baseline and will receive the final merged Phase 2 and Phase 3 work.
-- **`Phase-2`**: Active branch for all Phase 2 (Syntax Analyzer) work.
-- **`Phase-3`**: Active branch for all Phase 3 (Semantic Analyzer) work.
+### Branch Structure
+- **`main`**: Protected baseline containing Phase 1 (`Phase 1/` + `compiler/lexer.py`). Receives `Phase-2` and `Phase-3` once finished. **Do not push directly to `main`.**
+- **`Phase-2`**: Integration branch for all Phase 2 (Syntax Analyzer) tasks.
+- **`Phase-3`**: Integration branch for all Phase 3 (Semantic Analyzer) tasks.
 
-### How Each Member Should Work
-1. **Pull the branch for the phase you are working on:**
+### Rule: Push to Your Own Task Branch, Then Open a Pull Request
+To avoid merge conflicts or overwriting teammates' code, **never push directly to `main`, and always create your own branch off `Phase-2` or `Phase-3`**.
+
+#### For Phase 2 Tasks (everyone except starting Phase 3 symbol table):
+1. Switch to `Phase-2` and pull the latest code:
    ```bash
+   git fetch origin
    git checkout Phase-2
    git pull origin Phase-2
    ```
-   *(Use `Phase-3` when working on Phase 3.)*
-2. **Work only on your assigned files** listed in Section 2, then run the tests:
+2. Create your personal Phase 2 branch:
+   ```bash
+   git checkout -b phase2-member<YOUR_NUMBER>
+   # Example: git checkout -b phase2-member2
+   ```
+3. Create/edit **only your assigned files** (listed in Section 2), then run tests:
    ```bash
    python3 -m unittest discover -s tests -v
    ```
-3. **Commit and push your changes to that phase branch:**
+4. Commit and push **your branch** to GitHub:
    ```bash
-   git add <your-files>
-   git commit -m "feat(phase2): <short description>"
-   git push origin Phase-2
+   git add <only-your-files>
+   git commit -m "feat(phase2): <short description of your task>"
+   git push -u origin phase2-member<YOUR_NUMBER>
    ```
-4. **Final Merge into `main`:**
-   Once all Phase 2 and Phase 3 work is complete and tested, **Member 1** and **Member 3** merge `Phase-2` and `Phase-3` into `main` so `main` holds the complete, working Phases 1-3 compiler.
+5. On GitHub, open a **Pull Request** from `phase2-member<YOUR_NUMBER>` -> **`Phase-2`**.
+
+#### For Phase 3 Tasks:
+Follow the exact same 5 steps, replacing `Phase-2` with **`Phase-3`** and `phase2-member<N>` with **`phase3-member<N>`**:
+```bash
+git fetch origin
+git checkout Phase-3
+git pull origin Phase-3
+git checkout -b phase3-member<YOUR_NUMBER>
+# ... edit only your files and test ...
+git add <only-your-files>
+git commit -m "feat(phase3): <short description of your task>"
+git push -u origin phase3-member<YOUR_NUMBER>
+```
+Then open a **Pull Request** on GitHub from `phase3-member<YOUR_NUMBER>` -> **`Phase-3`**.
+
+---
+
+## 5. Exact Work Order (Who Pushes First)
+
+Follow this order so shared files (`compiler/parser.py` and `compiler/semantic.py`) are never overwritten:
+
+### Phase 2 Order (`Phase-2` branch)
+1. **Member 2 (Mostafa):** Creates `compiler/parse_tree.py` and the structural skeleton of `compiler/parser.py` -> pushes `phase2-member2` -> merges into `Phase-2`.
+2. **Member 4 (Yosef Yacoup):** Pulls updated `Phase-2`, adds expression parsing to `compiler/parser.py` and creates `tests/test_parser.py` -> pushes `phase2-member4` -> merges into `Phase-2`.
+3. **Member 5 (Youssef Nasr):** Pulls updated `Phase-2`, adds syntax error/recovery tests to `tests/test_parser.py` and checks `tests/test_lexer.py` -> pushes `phase2-member5` -> merges into `Phase-2`.
+4. **Member 3 (Yousef Ali):** Creates `tests/phase2_tests.txt` and Phase 2 report -> pushes `phase2-member3` -> merges into `Phase-2`.
+5. **Member 1 (Hamza):** Pulls updated `Phase-2`, updates `main.py` to support `--phase parse`, tests everything -> pushes `phase2-member1` -> merges into `Phase-2`.
+
+### Phase 3 Order (`Phase-3` branch)
+1. **Member 3 (Yousef Ali) [Can start immediately]:** Creates `compiler/symbol_table.py`, `tests/phase3_tests.txt`, and Phase 3 report -> pushes `phase3-member3` -> merges into `Phase-3`.
+2. **Sync `Phase-2` -> `Phase-3`:** Member 1 or Member 3 merges `Phase-2` into `Phase-3` so Phase 3 has `parse_tree.py` and `parser.py`.
+3. **Member 4 (Yosef Yacoup):** Pulls updated `Phase-3`, creates `compiler/semantic.py` (Pass 1 + identifier/scope checks) -> pushes `phase3-member4` -> merges into `Phase-3`.
+4. **Member 5 (Youssef Nasr):** Pulls updated `Phase-3`, adds type checking + tree annotations to `compiler/semantic.py` and creates `tests/test_semantic.py` -> pushes `phase3-member5` -> merges into `Phase-3`.
+5. **Member 1 (Hamza):** Pulls updated `Phase-3`, updates `main.py` to support `--phase semantic` -> pushes `phase3-member1` -> merges into `Phase-3`.
+
+### Final Step (Team Leader + Integration Lead)
+Once all Phase 2 and Phase 3 tasks pass tests on `Phase-2` and `Phase-3`, **Member 1** and **Member 3** merge `Phase-2` and `Phase-3` into **`main`**:
+```bash
+git checkout main
+git pull origin main
+git merge Phase-2
+git merge Phase-3
+python3 -m unittest discover -s tests -v
+git push origin main
+```
