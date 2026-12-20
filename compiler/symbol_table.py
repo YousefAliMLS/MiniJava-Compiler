@@ -39,14 +39,14 @@ class SymbolEntry:
         if self.kind == "method":
             params = ", ".join(self.param_types) if self.param_types else "None"
             base += f", Params: ({params}), Return: {self.return_type}"
-            return base;
+        return base;
 
 
 class Scope:
     #Single lexical scope holding its own entries and a link to its specific scope.
     def __init__(self, name:str, parent: Scope | None=None) -> None:
-        self.name: name
-        self.parent: parent
+        self.name= name
+        self.parent= parent
         self.entries: dict[str, SymbolEntry] = {}
         self.children: list[Scope] = []
 
@@ -82,7 +82,7 @@ class SymbolTable:
     def __init__(self) -> None:
         self.global_scope = Scope("global", parent=None)
         self.current_scope = self.global_scope
-        self.class_scopes = dict[str,Scope] = {}
+        self.class_scopes : dict[str,Scope] = {}
 
 
     def enter_scope(self, name:str) -> Scope:
@@ -107,12 +107,12 @@ class SymbolTable:
         """Find an identifier in the current scope or any enclosing scope."""
         return self.current_scope.lookup(name)
 
-        
+
     def lookup_current(self, name: str) -> SymbolEntry | None:
         """Find an identifier only in the current scope."""
         return self.current_scope.lookup_local(name)
 
-        
+
     def lookup_in_class(self, class_name: str, member_name: str) -> SymbolEntry | None:
         """Find a field or method declared directly inside a given class."""
         scope = self.class_scopes.get(class_name)
@@ -120,14 +120,14 @@ class SymbolTable:
             return None
         return scope.lookup_local(member_name)
 
-        
+
     def format_dump(self) -> str:
         """Format every scope and its entries for the Phase 3 Symbol Table Dump."""
         lines: list[str] = []
         self._dump_scope(self.global_scope, lines, indent=0)
         return "\n".join(lines) if lines else "(empty)"
 
-        
+
     def _dump_scope(self, scope: Scope, lines: list[str], indent: int) -> None:
         prefix = "  " * indent
         lines.append(f"{prefix}[Scope: {scope.name}]")
