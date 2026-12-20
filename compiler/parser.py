@@ -543,20 +543,115 @@ class Parser:
     # ==================================================================
     # MEMBER 4 SECTION: Expression Grammar Rules (Yosef Mohamed Yacoup)
     # ==================================================================
+    # Precedence (lowest -> highest):
+    #   ||  ->  &&  ->  == !=  ->  < <= > >=  ->  + -  ->  * / %
+    #   ->  unary ! + -  ->  postfix [] () .  ->  primary
+    # Left recursion is removed with while loops.
+
+    def _check_op(self, tok_type: TokenType, *lexemes: str) -> bool:
+        tok = self._current()
+        return tok.type is tok_type and tok.lexeme in lexemes
+
+    def _binary_level(self, label: str, operand, tok_type: TokenType, *ops: str) -> ParseNode:
+        """Generic left-associative binary level: operand (op operand)*"""
+        left = operand()
+        while self._check_op(tok_type, *ops):
+            node = ParseNode(label)
+            node.add_child(left)
+            node.add_child(self._advance_as_node())
+            node.add_child(operand())
+            left = node
+        return left
 
     def parse_expression(self) -> ParseNode:
-        """Entry point for expression parsing (implemented by Member 4)."""
+        """Expression -> LogicalOr"""
         node = ParseNode("Expression")
+        node.add_child(self.parse_logical_or())
+        return node
+
+    def parse_logical_or(self) -> ParseNode:
+        """LogicalOr -> LogicalAnd ('||' LogicalAnd)*"""
+        return self._binary_level("LogicalOr", self.parse_logical_and, TokenType.LOGOP, "||")
+
+    def parse_logical_and(self) -> ParseNode:
+        """LogicalAnd -> Equality ('&&' Equality)*"""
+        return self._binary_level("LogicalAnd", self.parse_equality, TokenType.LOGOP, "&&")
+
+    def parse_equality(self) -> ParseNode:
+        """Equality -> Relational (('==' | '!=') Relational)*"""
+        return self._binary_level("Equality", self.parse_relational, TokenType.LOGOP, "==", "!=")
+
+    def parse_relational(self) -> ParseNode:
+        """Relational -> Additive (('<' | '<=' | '>' | '>=') Additive)*"""
+        return self._binary_level(
+            "Relational", self.parse_additive, TokenType.LOGOP, "<", "<=", ">", ">="
+        )
+
+    def parse_additive(self) -> ParseNode:
+        """Additive -> Multiplicative (('+' | '-') Multiplicative)*"""
+        return self._binary_level("Additive", self.parse_multiplicative, TokenType.MATHOP, "+", "-")
+
+    def parse_multiplicative(self) -> ParseNode:
+        """Multiplicative -> Unary (('*' | '/' | '%') Unary)*"""
+        return self._binary_level(
+            "Multiplicative", self.parse_unary, TokenType.MATHOP, "*", "/", "%"
+        )
+
+    def parse_unary(self) -> ParseNode:
+        """Unary -> ('!' | '+' | '-') Unary | Postfix"""
+        if self._check_op(TokenType.LOGOP, "!") or self._check_op(TokenType.MATHOP, "+", "-"):
+            node = ParseNode("Unary")
+            node.add_child(self._advance_as_node())
+            node.add_child(self.parse_unary())
+            return node
+        return self.parse_postfix()
+
+    def parse_postfix(self) -> ParseNode:
+        """Postfix -> Primary ( '[' Expression ']' | '(' ArgList ')' | '.' IDENTIFIER )*"""
+        node = self.parse_primary()
+        while self._check(TokenType.LSQU, TokenType.LPAR, TokenType.DOT):
+            post = ParseNode("Postfix")
+            post.add_child(node)
+            if self._check(TokenType.LSQU):
+                post.add_child(self._advance_as_node())
+                post.add_child(self.parse_expression())
+                post.add_child(self._expect(TokenType.RSQU, "']'"))
+            elif self._check(TokenType.LPAR):
+                post.add_child(self._advance_as_node())
+                post.add_child(self.parse_arg_list())
+                post.add_child(self._expect(TokenType.RPAR, "')'"))
+            else:
+                post.add_child(self._advance_as_node())
+                post.add_child(self._expect(TokenType.IDENTIFIER, "member identifier after '.'"))
+            node = post
+        return node
+
+    def parse_primary(self) -> ParseNode:
+        """Primary -> IDENTIFIER | NUMBER | STRING | BOOLEAN | '(' Expression ')'"""
+        node = ParseNode("Primary")
         if self._check(
-            TokenType.IDENTIFIER,
-            TokenType.NUMBER,
-            TokenType.STRING,
-            TokenType.BOOLEAN,
+            TokenType.IDENTIFIER, TokenType.NUMBER, TokenType.STRING, TokenType.BOOLEAN
         ):
             node.add_child(self._advance_as_node())
             return node
+        if self._check(TokenType.LPAR):
+            node.add_child(self._advance_as_node())
+            node.add_child(self.parse_expression())
+            node.add_child(self._expect(TokenType.RPAR, "')'"))
+            return node
         self._error("expression")
         raise ParseAbort()
+
+    def parse_arg_list(self) -> ParseNode:
+        """ArgList -> Expression (',' Expression)* | epsilon"""
+        node = ParseNode("ArgList")
+        if self._check(TokenType.RPAR):
+            return node
+        node.add_child(self.parse_expression())
+        while self._check(TokenType.COMMA):
+            node.add_child(self._advance_as_node())
+            node.add_child(self.parse_expression())
+        return node
 
     def _advance_as_node(self) -> ParseNode:
         tok = self._advance()
