@@ -1,0 +1,43 @@
+/*
+================================================================================
+Mini Java Compiler - Phase 2 Test Suite (Syntax Analysis)
+Course: CSCI415 - Compiler Design (Fall 2026)
+Team 9
+================================================================================
+*/
+
+// Test 1: Valid Mini Java Program (PDF Sample + Control Flow + Expressions)
+class Student {
+    public int id = 1;
+
+    public int add(int a, int b) {
+        int result = a + b * 2;
+        return result;
+    }
+
+    public static void main(String[] args) {
+        int age = 20;
+        if (age >= 18) {
+            age = age + 1;
+        } else {
+            age = 0;
+        }
+        while (age > 0) {
+            age = age - 1;
+        }
+        for (int i = 0; i < 5; i = i + 1) {
+            age = add(age, i);
+        }
+    }
+}
+
+// Test 2: Syntax Errors (missing semicolons and missing if condition)
+class SyntaxErrorDemo {
+    public static void main() {
+        int x = 10
+        int y = 20
+        if () {
+            x = y + 1;
+        }
+    }
+}
