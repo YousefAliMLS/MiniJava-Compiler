@@ -44,7 +44,7 @@ All original Phase 1 work has been preserved inside the `Phase 1/` directory so 
 
 ---
 
-### Member 2: Yousef Mahmoud Ali (ID: `231001086`, Team Leader) - Parse Tree & Structural Parser Lead
+### Member 2: Mostafa Abd Elhamied Ismael (ID: `231000842`) - Parse Tree & Structural Parser Lead
 - **Phase 2 Responsibilities:**
   - Design and implement `compiler/parse_tree.py` (`ParseNode` and `format_tree()`).
   - Implement top-level and statement grammar rules in `compiler/parser.py`: `Program`, `ClassDecl`, `MemberList`, `Member`, `FieldDecl`, `MethodDecl`, `Modifiers`, `Type`, `ParamList`, `Block`, `Statement`, `VarDecl`, `AssignStmt`, `ExprStmt`, `IfStmt` (dangling-else), `WhileStmt`, `ForStmt`, `ReturnStmt`, and panic-mode error recovery (`_synchronize`).
@@ -65,7 +65,7 @@ All original Phase 1 work has been preserved inside the `Phase 1/` directory so 
 
 ---
 
-### Member 3: Mostafa Abd Elhamied Ismael (ID: `231000842`) - Scoped Symbol Table, Test Deliverables & Reports
+### Member 3: Yousef Mahmoud Ali (ID: `231001086`, Team Leader) - Scoped Symbol Table, Test Deliverables & Reports
 - **Phase 2 Responsibilities:**
   - Author the official Phase 2 input test file (`tests/phase2_tests.txt`) covering valid Mini Java programs and syntax errors.
   - Author the Phase 2 Technical Report (1-2 pages: formal EBNF grammar, recursive descent justification, parse tree structure, error recovery).
@@ -134,8 +134,9 @@ To prevent merge conflicts, only two files are shared between two members:
 2. **`compiler/semantic.py`** (shared by **Member 4** and **Member 5**):
    - Member 4 owns Pass 1 registration and identifier/scope checks.
    - Member 5 owns expression type inference, operator/condition/return/array/call type checking, and `is_compatible`.
+   - `analyze(tree)` must return `(annotated_tree, symtab, errors)` to match `main.py`.
 
-**Integration and Final Testing Lead:** **Member 1 (Hamza Taher Essam)** runs full integration verification via `main.py` and `python3 -m unittest discover -s tests`, coordinated with **Member 2 (Yousef Mahmoud Ali, Team Leader)** before submission.
+**Integration and Final Testing Lead:** **Member 1 (Hamza Taher Essam)** runs full integration verification via `main.py` and `python3 -m unittest discover -s tests`, coordinated with **Member 3 (Yousef Mahmoud Ali, Team Leader)** before submission.
 
 ---
 
@@ -194,21 +195,21 @@ Then open a **Pull Request** on GitHub from `phase3-member<YOUR_NUMBER>` -> **`P
 Follow this order so shared files (`compiler/parser.py` and `compiler/semantic.py`) are never overwritten:
 
 ### Phase 2 Order (`Phase-2` branch)
-1. **Member 2 (Yousef Ali):** Creates `compiler/parse_tree.py` and the structural skeleton of `compiler/parser.py` -> pushes `phase2-member2` -> merges into `Phase-2`.
+1. **Member 2 (Mostafa):** Creates `compiler/parse_tree.py` and the structural skeleton of `compiler/parser.py` -> pushes `phase2-member2` -> merges into `Phase-2`.
 2. **Member 4 (Yosef Yacoup):** Pulls updated `Phase-2`, adds expression parsing to `compiler/parser.py` and creates `tests/test_parser.py` -> pushes `phase2-member4` -> merges into `Phase-2`.
 3. **Member 5 (Youssef Nasr):** Pulls updated `Phase-2`, adds syntax error/recovery tests to `tests/test_parser.py` and checks `tests/test_lexer.py` -> pushes `phase2-member5` -> merges into `Phase-2`.
-4. **Member 3 (Mostafa):** Creates `tests/phase2_tests.txt` and Phase 2 report -> pushes `phase2-member3` -> merges into `Phase-2`.
+4. **Member 3 (Yousef Ali):** Creates `tests/phase2_tests.txt` and Phase 2 report -> pushes `phase2-member3` -> merges into `Phase-2`.
 5. **Member 1 (Hamza):** Pulls updated `Phase-2`, updates `main.py` to support `--phase parse`, tests everything -> pushes `phase2-member1` -> merges into `Phase-2`.
 
 ### Phase 3 Order (`Phase-3` branch)
-1. **Member 3 (Mostafa) [Can start immediately]:** Creates `compiler/symbol_table.py`, `tests/phase3_tests.txt`, and Phase 3 report -> pushes `phase3-member3` -> merges into `Phase-3`.
-2. **Sync `Phase-2` -> `Phase-3`:** Member 1 or Member 2 merges `Phase-2` into `Phase-3` so Phase 3 has `parse_tree.py` and `parser.py`.
+1. **Member 3 (Yousef Ali) [Can start immediately]:** Creates `compiler/symbol_table.py`, `tests/phase3_tests.txt`, and Phase 3 report -> pushes `phase3-member3` -> merges into `Phase-3`.
+2. **Sync `Phase-2` -> `Phase-3`:** Member 1 or Member 3 merges `Phase-2` into `Phase-3` so Phase 3 has `parse_tree.py` and `parser.py`.
 3. **Member 4 (Yosef Yacoup):** Pulls updated `Phase-3`, creates `compiler/semantic.py` (Pass 1 + identifier/scope checks) -> pushes `phase3-member4` -> merges into `Phase-3`.
 4. **Member 5 (Youssef Nasr):** Pulls updated `Phase-3`, adds type checking + tree annotations to `compiler/semantic.py` and creates `tests/test_semantic.py` -> pushes `phase3-member5` -> merges into `Phase-3`.
 5. **Member 1 (Hamza):** Pulls updated `Phase-3`, updates `main.py` to support `--phase semantic` -> pushes `phase3-member1` -> merges into `Phase-3`.
 
 ### Final Step (Team Leader + Integration Lead)
-Once all Phase 2 and Phase 3 tasks pass tests on `Phase-2` and `Phase-3`, **Member 1** and **Member 2 (Team Leader)** merge `Phase-2` and `Phase-3` into **`main`**:
+Once all Phase 2 and Phase 3 tasks pass tests on `Phase-2` and `Phase-3`, **Member 1** and **Member 3 (Team Leader)** merge `Phase-2` and `Phase-3` into **`main`**:
 ```bash
 git checkout main
 git pull origin main
