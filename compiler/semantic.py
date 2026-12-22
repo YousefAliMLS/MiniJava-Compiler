@@ -65,6 +65,7 @@ class SemanticAnalyzer:
     def analyze(self, tree: ParseNode) -> ParseNode:
         self._pass1_register(tree)
         self._pass2_check(tree)
+        self._check_types(tree)  # Member 5
         self.symtab.current_scope = self.symtab.global_scope
         return tree
 
@@ -507,6 +508,279 @@ class SemanticAnalyzer:
                 member.symbol = found
                 member.data_type = found.return_type if found.kind == "method" else found.data_type
                 node.symbol = found
+
+
+    # ==================================================================
+    # MEMBER 5 SECTION: type inference and type checking (Youssef Nasr)
+
+    def _check_types(self, node: ParseNode) -> None:
+        if node.token is not None:
+            return
+        label = node.label
+        if label == "Expression":
+            self._type_of(node)
+        elif label in ("VarDecl", "FieldDecl"):
+            self._check_declaration(node)
+        elif label == "AssignStmt":
+            self._check_assignment(node)
+        elif label in ("IfStmt", "WhileStmt", "ForStmt"):
+            self._check_control(node)
+        elif label == "ReturnStmt":
+            self._check_return(node)
+        elif label == "MethodDecl":
+            self._check_method(node)
+        else:
+            for child in node.children:
+                self._check_types(child)
+
+    def _mismatch(self, what: str, target: str, value: str, expr: ParseNode) -> None:
+        if not self._assignable(target, value):
+            self._error(
+                f"Type mismatch: {what} is declared as {target}, "
+                f"but a {value} value was provided",
+                _first_token(expr),
+            )
+
+    def _assignable(self, target: str, value: str) -> bool:
+        base = target.removesuffix("[]")
+        # An unknown type name was already reported by Member 4.
+        if base not in _PRIMITIVE_NAMES and base not in self.symtab.class_scopes:
+            return True
+        return is_compatible(target, value)
+
+    def _check_declaration(self, node: ParseNode) -> None:
+        init = _child(node, "Expression")
+        name = _child(node, "IDENTIFIER")
+        if init is None or name is None or name.token is None:
+            return
+        target = self._type_string(_child(node, "Type"))
+        self._mismatch(f"Variable '{name.token.lexeme}'", target, self._type_of(init), init)
+
+    def _check_assignment(self, node: ParseNode) -> None:
+        name = _child(node, "IDENTIFIER")
+        exprs = _children(node, "Expression")
+        target = name.data_type or ERROR_TYPE
+        if name.symbol is not None and name.symbol.kind == "class":
+            self._error(f"Cannot assign to class '{name.token.lexeme}'", name.token)
+            target = ERROR_TYPE
+        if len(exprs) == 2:  # name[index] = value
+            target = self._element_type(target, name.token, exprs[0])
+        value = self._type_of(exprs[-1])
+        self._mismatch(f"Variable '{name.token.lexeme}'", target, value, exprs[-1])
+
+    def _element_type(self, array_type: str, tok: Token | None, index: ParseNode) -> str:
+        index_type = self._type_of(index)
+        if index_type not in ("int", ERROR_TYPE):
+            self._error(
+                f"Array index must be of type int, found {index_type}", _first_token(index)
+            )
+        if array_type == ERROR_TYPE:
+            return ERROR_TYPE
+        if not array_type.endswith("[]"):
+            self._error(f"Indexing applied to non-array type {array_type}", tok)
+            return ERROR_TYPE
+        return array_type[:-2]
+
+    def _check_control(self, node: ParseNode) -> None:
+        keyword = node.children[0].token.lexeme
+        for child in node.children:
+            if child.label == "Expression":  # the condition
+                found = self._type_of(child)
+                if found not in ("boolean", ERROR_TYPE):
+                    self._error(
+                        f"Condition in '{keyword}' statement must be of type boolean, "
+                        f"found {found}",
+                        _first_token(child),
+                    )
+            else:
+                self._check_types(child)
+
+    def _check_method(self, node: ParseNode) -> None:
+        entry = self._decl_entries.get(id(node))
+        body = _child(node, "Block")
+        if entry is None or body is None:
+            return
+        self.current_method = entry
+        self._check_types(body)
+        if entry.return_type != "void" and not self._always_returns(body):
+            holder = _child(node, "MethodName")
+            self._error(
+                f"Method '{entry.name}' must return a value on all paths",
+                holder.children[0].token,
+            )
+        self.current_method = None
+
+    def _check_return(self, node: ParseNode) -> None:
+        keyword = node.children[0].token
+        expr = _child(node, "Expression")
+        value = self._type_of(expr) if expr is not None else None
+        method = self.current_method
+        if method is None:
+            return
+        expected = method.return_type
+        if expected == "void":
+            if expr is not None:
+                self._error(f"Void method '{method.name}' must not return a value", keyword)
+        elif value is None:
+            self._error(f"Method '{method.name}' must return a {expected} value", keyword)
+        elif not self._assignable(expected, value):
+            self._error(
+                f"Return type mismatch: method '{method.name}' returns {expected}, "
+                f"but found {value}",
+                _first_token(expr),
+            )
+
+    def _always_returns(self, node: ParseNode) -> bool:
+        if node.label == "ReturnStmt":
+            return True
+        if node.label == "IfStmt":
+            branches = _children(node, "Statement")
+            return len(branches) == 2 and all(self._always_returns(b) for b in branches)
+        if node.label in ("Block", "StmtList", "Statement"):
+            return any(self._always_returns(c) for c in node.children)
+        return False
+
+    # -- expression inference -------------------------------------------
+
+    def _type_of(self, node: ParseNode, as_object: bool = False) -> str:
+        """Infer, store and return the type of an expression node.
+
+        as_object is True for the left side of '.', where a class name is legal.
+        """
+        if node.token is not None:
+            return self._leaf_type(node, as_object)
+        kids = node.children
+        if node.label == "Unary":
+            result = self._unary_type(kids[0].token, self._type_of(kids[1]))
+        elif node.label == "Postfix":
+            result = self._postfix_type(node)
+        elif node.label == "Primary" and len(kids) == 3:  # ( Expression )
+            result = self._type_of(kids[1], as_object)
+        elif len(kids) == 3:  # binary operator
+            result = self._binary_type(kids[1].token, self._type_of(kids[0]), self._type_of(kids[2]))
+        else:  # Expression / Primary wrapper
+            result = self._type_of(kids[0], as_object)
+            node.symbol = kids[0].symbol
+        node.data_type = result
+        return result
+
+    def _leaf_type(self, node: ParseNode, as_object: bool) -> str:
+        tok = node.token
+        if tok.type is TokenType.NUMBER:
+            node.data_type = "float" if "." in tok.lexeme else "int"
+        elif tok.type is TokenType.BOOLEAN:
+            node.data_type = "boolean"
+        elif tok.type is TokenType.STRING:
+            if tok.lexeme[0] == '"':
+                node.data_type = "String"
+            else:
+                body = tok.lexeme[1:-1]
+                if len(body) == 1 or (len(body) == 2 and body[0] == "\\"):
+                    node.data_type = "char"
+                else:
+                    self._error(f"Invalid char literal {tok.lexeme}", tok)
+                    node.data_type = ERROR_TYPE
+        elif node.symbol is not None and node.symbol.kind == "class" and not as_object:
+            self._error(f"'{tok.lexeme}' is a class, not a value", tok)
+            node.data_type = ERROR_TYPE
+        return node.data_type or ERROR_TYPE
+
+    def _unary_type(self, op: Token, operand: str) -> str:
+        if operand == ERROR_TYPE:
+            return ERROR_TYPE
+        allowed = ("boolean",) if op.lexeme == "!" else ("int", "float")
+        if operand not in allowed:
+            self._error(f"Operator '{op.lexeme}' cannot be applied to {operand}", op)
+            return ERROR_TYPE
+        return operand
+
+    def _binary_type(self, op: Token, left: str, right: str) -> str:
+        if ERROR_TYPE in (left, right):
+            return ERROR_TYPE
+        numeric = {left, right} <= {"int", "float"}
+        if op.type is TokenType.MATHOP:
+            ok = numeric
+            result = "float" if "float" in (left, right) else "int"
+        elif op.lexeme in ("&&", "||"):
+            ok = left == right == "boolean"
+            result = "boolean"
+        elif op.lexeme in ("==", "!="):
+            ok = "void" not in (left, right) and (
+                is_compatible(left, right) or is_compatible(right, left)
+            )
+            result = "boolean"
+        else:  # < <= > >=
+            ok = numeric
+            result = "boolean"
+        if not ok:
+            self._error(f"Operator '{op.lexeme}' cannot be applied to {left} and {right}", op)
+            return ERROR_TYPE
+        return result
+
+    def _postfix_type(self, node: ParseNode) -> str:
+        inner, op = node.children[0], node.children[1].token
+        if op.type is TokenType.DOT:
+            return self._member_type(node, inner, node.children[2])
+        if op.type is TokenType.LSQU:
+            return self._element_type(self._type_of(inner), op, node.children[2])
+        return self._call_type(node, inner, node.children[2], op)
+
+    def _member_type(self, node: ParseNode, obj: ParseNode, member: ParseNode) -> str:
+        obj_type = self._type_of(obj, as_object=True)
+        if obj_type == ERROR_TYPE:
+            return ERROR_TYPE
+        tok = member.token
+        if obj_type not in self.symtab.class_scopes:
+            self._error(f"Type {obj_type} has no member '{tok.lexeme}'", tok)
+            return ERROR_TYPE
+        found = self.symtab.lookup_in_class(obj_type, tok.lexeme)
+        if found is None:
+            if member.data_type != ERROR_TYPE:  # not reported by Member 4 yet
+                self._error(f"Class '{obj_type}' has no member '{tok.lexeme}'", tok)
+            return ERROR_TYPE
+        member.symbol = node.symbol = found
+        member.data_type = found.return_type if found.kind == "method" else found.data_type
+        return member.data_type
+
+    def _call_type(self, node: ParseNode, callee: ParseNode, args: ParseNode, paren: Token) -> str:
+        leaf = self._callee_identifier(callee)
+        if leaf is not None:  # f(...)
+            method = leaf.symbol
+            callee.data_type = leaf.data_type
+        else:  # obj.f(...)
+            self._type_of(callee)
+            method = callee.symbol
+        values = _children(args, "Expression")
+        found = [self._type_of(v) for v in values]
+
+        if method is None or method.kind != "method":
+            # Undeclared names were already reported; a field is not callable.
+            if method is not None and leaf is None:
+                self._error(f"'{method.name}' is not a method", paren)
+            return ERROR_TYPE
+        node.symbol = method
+        expected = method.param_types
+        if len(found) != len(expected):
+            self._error(
+                f"Method '{method.name}' expects {len(expected)} argument(s), "
+                f"but got {len(found)}",
+                paren,
+            )
+        else:
+            for i, (want, got, value) in enumerate(zip(expected, found, values), 1):
+                if not self._assignable(want, got):
+                    self._error(
+                        f"Argument {i} of method '{method.name}' must be {want}, found {got}",
+                        _first_token(value),
+                    )
+        return method.return_type
+
+
+def is_compatible(target: str, value: str) -> bool:
+    """Same type, or int widened to float. ERROR_TYPE matches anything."""
+    if ERROR_TYPE in (target, value):
+        return True
+    return target == value or (target == "float" and value == "int")
 
 
 def analyze(tree: ParseNode) -> tuple[ParseNode, SymbolTable, list[str]]:

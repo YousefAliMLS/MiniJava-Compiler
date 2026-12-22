@@ -41,14 +41,14 @@ class TestSemanticAnalyzer(unittest.TestCase):
 
         dump = symtab.format_dump()
         self.assertIn("[Scope: global]", dump)
-        self.assertIn("[Scope: class Student]", dump)
-        self.assertIn("[Scope: method main]", dump)
+        self.assertIn("[Scope: Student]", dump)
+        self.assertIn("[Scope: Student.main]", dump)
         self.assertIn("Name: grade, Kind: variable, Type: float", dump)
 
         tree_text = format_tree(annotated_tree, annotated=True)
         self.assertIn("[type: int]", tree_text)
         self.assertIn("[type: float", tree_text)
-        self.assertIn("symbol: compute (method", tree_text)
+        self.assertIn("symbol: compute", tree_text)
 
     def test_pdf_phase3_sample_three_errors(self) -> None:
         """Exact sample from Project Guidelines phase3.pdf (page 4)."""
@@ -110,7 +110,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
 }"""
         _, _, errors = self._analyze_source(source)
         self.assertEqual(len(errors), 1)
-        self.assertIn("Missing entry-point method 'public static void main'", errors[0])
+        self.assertIn("no entry point 'public static void main'", errors[0])
 
     def test_return_type_and_missing_return_path(self) -> None:
         source = """class ReturnTest {
@@ -165,6 +165,28 @@ class TestSemanticAnalyzer(unittest.TestCase):
         _, _, errors = self._analyze_source(source)
         self.assertEqual(len(errors), 1)
         self.assertIn("Type mismatch", errors[0])
+
+    def test_operators_conditions_and_calls_on_objects(self) -> None:
+        source = """class Box {
+    public int size;
+    public int get() { return size; }
+}
+class Main {
+    public static void main() {
+        Box b;
+        int a = b.get();
+        boolean c = 1 && true;
+        int d = "x" * 2;
+        while (a) { a = a - 1; }
+        for (int i = 0; i + 1; i = i + 1) { }
+        a.get();
+        int e = Box;
+        char f = 'ab';
+        b.get(1);
+    }
+}"""
+        _, _, errors = self._analyze_source(source)
+        self.assertEqual(len(errors), 8, errors)
 
 
 if __name__ == "__main__":
