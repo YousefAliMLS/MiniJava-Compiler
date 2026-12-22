@@ -1,0 +1,47 @@
+/*
+Phase 3 Test  (Semantic Analysis)
+*/
+
+// Valid class demonstrating widening (int -> float), methods, scopes, arrays
+class ValidDemo {
+    public int base = 10;
+
+    public float calculate(int a, float b) {
+        float sum = a + b;
+        return sum;
+    }
+
+    public static void main(String[] args) {
+        int age = 20;
+        float grade = 85;
+        char letter = 'A';
+        String name = "Ali";
+        boolean ok = grade >= 50 && age > 10;
+        if (ok) {
+            grade = calculate(age, grade);
+        }
+        String firstArg = args[0];
+    }
+}
+
+// Semantic Errors Demo (includes exact PDF Phase 3 sample + extra rules)
+class SemanticErrorDemo {
+    public int badReturn() {
+        return "wrong";
+    }
+
+    public void checkErrors() {
+        int age = 20;
+        String name = "Ali";
+        age = "Ali";          // Type mismatch: String assigned to int
+        if (age) {            // Condition type error: int instead of boolean
+            total = 5;        // Undeclared variable 'total'
+        }
+        int age = 30;         // Redeclaration in same scope
+        for (int i = 0; i < 3; i = i + 1) {
+            int temp = i;
+        }
+        int leak = i;         // Scope violation: 'i' out of for-loop scope
+        missingMethod();      // Undeclared method call
+    }
+}

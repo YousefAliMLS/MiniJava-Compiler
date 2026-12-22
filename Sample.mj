@@ -1,0 +1,10 @@
+class Student {
+    public static void main() {
+        int age = 20;
+        String name = "Ali";
+        age = "Ali";
+        if (age) {
+            total = 5;
+        }
+    }
+}
