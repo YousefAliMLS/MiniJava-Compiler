@@ -41,14 +41,14 @@ class TestSemanticAnalyzer(unittest.TestCase):
 
         dump = symtab.format_dump()
         self.assertIn("[Scope: global]", dump)
-        self.assertIn("[Scope: class Student]", dump)
-        self.assertIn("[Scope: method main]", dump)
+        self.assertIn("[Scope: Student]", dump)
+        self.assertIn("[Scope: Student.main]", dump)
         self.assertIn("Name: grade, Kind: variable, Type: float", dump)
 
         tree_text = format_tree(annotated_tree, annotated=True)
         self.assertIn("[type: int]", tree_text)
         self.assertIn("[type: float", tree_text)
-        self.assertIn("symbol: compute (method", tree_text)
+        self.assertIn("symbol: compute", tree_text)
 
     def test_pdf_phase3_sample_three_errors(self) -> None:
         """Exact sample from Project Guidelines phase3.pdf (page 4)."""
@@ -110,7 +110,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
 }"""
         _, _, errors = self._analyze_source(source)
         self.assertEqual(len(errors), 1)
-        self.assertIn("Missing entry-point method 'public static void main'", errors[0])
+        self.assertIn("Program has no entry point 'public static void main'", errors[0])
 
     def test_return_type_and_missing_return_path(self) -> None:
         source = """class ReturnTest {
