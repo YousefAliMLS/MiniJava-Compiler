@@ -110,7 +110,7 @@ class TestSemanticAnalyzer(unittest.TestCase):
 }"""
         _, _, errors = self._analyze_source(source)
         self.assertEqual(len(errors), 1)
-        self.assertIn("no entry point 'public static void main'", errors[0])
+        self.assertIn("Program has no entry point 'public static void main'", errors[0])
 
     def test_return_type_and_missing_return_path(self) -> None:
         source = """class ReturnTest {
