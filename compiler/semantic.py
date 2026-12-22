@@ -21,25 +21,6 @@ from compiler.symbol_table import Scope, SymbolEntry, SymbolTable
 ERROR_TYPE = "error"
 
 _PRIMITIVE_NAMES = frozenset({"int", "float", "boolean", "char", "String"})
-_NUMERIC_TYPES = frozenset({"int", "float"})
-_BINARY_LABELS = frozenset(
-    {"LogicalOr", "LogicalAnd", "Equality", "Relational", "Additive", "Multiplicative"}
-)
-
-
-def is_compatible(target_type: str, value_type: str) -> bool:
-    """Return True if value_type can be assigned/passed to target_type.
-
-    Compatible means identical types, or widening int -> float.
-    ERROR_TYPE is compatible with everything to prevent cascading errors.
-    """
-    if target_type == ERROR_TYPE or value_type == ERROR_TYPE:
-        return True
-    if target_type == value_type:
-        return True
-    if target_type == "float" and value_type == "int":
-        return True
-    return False
 
 
 def _first_token(node: ParseNode) -> Token | None:
@@ -288,17 +269,9 @@ class SemanticAnalyzer:
 
     def _visit_field(self, decl: ParseNode) -> None:
         # Initializer may use other fields / methods of the class.
-        entry = self._decl_entries.get(id(decl))
         for child in decl.children:
             if child.label == "Expression":
-                expr_type = self._resolve_expr(child)
-                if entry is not None and not is_compatible(entry.data_type, expr_type):
-                    tok = _first_token(child) or _child(decl, "IDENTIFIER").token
-                    self._error(
-                        f"Type mismatch. Field '{entry.name}' is declared as {entry.data_type}, "
-                        f"but a {expr_type} value was provided",
-                        tok,
-                    )
+                self._resolve_expr(child)
 
     def _visit_method(self, decl: ParseNode, class_scope: Scope) -> None:
         entry = self._decl_entries.get(id(decl))
@@ -323,17 +296,6 @@ class SemanticAnalyzer:
         body = _child(decl, "Block")
         if body is not None:
             self._visit_block_contents(body)
-            if (
-                entry.return_type is not None
-                and entry.return_type != "void"
-                and not self._definitely_returns(body)
-            ):
-                m_tok = _first_token(holder)
-                self._error(
-                    f"Non-void method '{entry.name}' (return type {entry.return_type}) "
-                    f"must return a value on all paths",
-                    m_tok,
-                )
 
         self.symtab.exit_scope()
         self.current_method = None
@@ -399,77 +361,22 @@ class SemanticAnalyzer:
             self._visit_var_decl(node)
         elif label == "AssignStmt":
             self._visit_assign(node)
-        elif label == "IfStmt":
-            self._visit_condition_stmt(node, "if")
-        elif label == "WhileStmt":
-            self._visit_condition_stmt(node, "while")
+        elif label in ("IfStmt", "WhileStmt"):
+            for child in node.children:
+                self._visit(child)
         elif label == "ReturnStmt":
-            self._visit_return(node)
+            for child in node.children:
+                self._visit(child)
         elif label == "Expression":
             self._resolve_expr(node)
         else:  # Statement, StmtList, ExprStmt, ForInit, ForUpdate, ...
             for child in node.children:
                 self._visit(child)
 
-    def _visit_condition_stmt(self, node: ParseNode, kind: str) -> None:
-        cond = _child(node, "Expression")
-        if cond is not None:
-            cond_type = self._resolve_expr(cond)
-            if cond_type != "boolean" and cond_type != ERROR_TYPE:
-                self._error(
-                    f"Condition in '{kind}' statement must be of type boolean, but found {cond_type}",
-                    _first_token(cond),
-                )
-        for child in node.children:
-            if child is not cond:
-                self._visit(child)
-
-    def _visit_return(self, node: ParseNode) -> None:
-        expr = _child(node, "Expression")
-        ret_tok = _first_token(node)
-        if self.current_method is None:
-            if expr is not None:
-                self._resolve_expr(expr)
-            return
-
-        expected = self.current_method.return_type or "void"
-        if expected == "void":
-            if expr is not None:
-                self._resolve_expr(expr)
-                self._error(
-                    f"Void method '{self.current_method.name}' must not return a value",
-                    ret_tok,
-                )
-            return
-
-        if expr is None:
-            self._error(
-                f"Method '{self.current_method.name}' must return a value of type {expected}",
-                ret_tok,
-            )
-            return
-
-        actual = self._resolve_expr(expr)
-        if not is_compatible(expected, actual):
-            self._error(
-                f"Return type mismatch. Method '{self.current_method.name}' expects {expected}, "
-                f"but found {actual}",
-                _first_token(expr) or ret_tok,
-            )
-
     def _visit_for(self, node: ParseNode) -> None:
         self.symtab.enter_scope("for")
-        cond = _child(node, "Expression")
         for child in node.children:
-            if child is cond:
-                cond_type = self._resolve_expr(cond)
-                if cond_type != "boolean" and cond_type != ERROR_TYPE:
-                    self._error(
-                        f"Condition in 'for' statement must be of type boolean, but found {cond_type}",
-                        _first_token(cond),
-                    )
-            else:
-                self._visit(child)
+            self._visit(child)
         self.symtab.exit_scope()
 
     def _visit_var_decl(self, node: ParseNode) -> None:
@@ -479,78 +386,21 @@ class SemanticAnalyzer:
         self._check_type_exists(type_node)
 
         # Resolve the initializer first: 'int x = x + 1;' must not see the new x.
-        init_type: str | None = None
         if init is not None:
-            init_type = self._resolve_expr(init)
+            self._resolve_expr(init)
 
         if id_node is None or id_node.token is None:
             return
         type_str = self._type_string(type_node)
-        if init is not None and init_type is not None and not is_compatible(type_str, init_type):
-            self._error(
-                f"Type mismatch. Variable '{id_node.token.lexeme}' is declared as {type_str}, "
-                f"but a {init_type} value was provided",
-                _first_token(init) or id_node.token,
-            )
         self._declare_local(id_node, "variable", type_str)
 
     def _visit_assign(self, node: ParseNode) -> None:
         target = _child(node, "IDENTIFIER")
-        entry = self._resolve_identifier(target) if target is not None else None
-        target_type = target.data_type if target is not None and target.data_type else ERROR_TYPE
+        if target is not None:
+            self._resolve_identifier(target)
         exprs = _children(node, "Expression")
-        has_index = _child(node, "LSQU") is not None
-
-        if has_index and len(exprs) >= 2:
-            idx_expr, rhs_expr = exprs[0], exprs[1]
-            idx_type = self._resolve_expr(idx_expr)
-            if idx_type != "int" and idx_type != ERROR_TYPE:
-                self._error(
-                    f"Array index must be of type int, but found {idx_type}",
-                    _first_token(idx_expr),
-                )
-            if target_type != ERROR_TYPE:
-                if not target_type.endswith("[]"):
-                    self._error(
-                        f"Indexing applied to non-array type {target_type}",
-                        target.token if target is not None else None,
-                    )
-                    target_type = ERROR_TYPE
-                else:
-                    target_type = target_type[:-2]
-            rhs_type = self._resolve_expr(rhs_expr)
-        elif exprs:
-            rhs_expr = exprs[-1]
-            rhs_type = self._resolve_expr(rhs_expr)
-        else:
-            return
-
-        if entry is not None and not is_compatible(target_type, rhs_type):
-            self._error(
-                f"Type mismatch. Variable '{entry.name}' is declared as {target_type}, "
-                f"but a {rhs_type} value was provided",
-                _first_token(rhs_expr) or (target.token if target is not None else None),
-            )
-
-    def _definitely_returns(self, node: ParseNode) -> bool:
-        """Return True if control flow through node is guaranteed to hit a return."""
-        if node.label == "ReturnStmt":
-            return True
-        if node.label == "Statement":
-            return any(self._definitely_returns(c) for c in node.children)
-        if node.label == "Block":
-            stmt_list = _child(node, "StmtList")
-            if stmt_list is None:
-                return False
-            return any(self._definitely_returns(s) for s in stmt_list.children)
-        if node.label == "IfStmt":
-            has_else = any(c.label == "ELSE" for c in node.children)
-            if not has_else:
-                return False
-            branches = _children(node, "Statement")
-            if len(branches) >= 2:
-                return self._definitely_returns(branches[0]) and self._definitely_returns(branches[1])
-        return False
+        for expr in exprs:
+            self._resolve_expr(expr)
 
     # -- expressions ----------------------------------------------------
 
@@ -581,148 +431,21 @@ class SemanticAnalyzer:
             return self._callee_identifier(node.children[0])
         return None
 
-    # ------------------------------------------------------------------
-    # MEMBER 5 SECTION: type inference & type checking
-    # ------------------------------------------------------------------
-
-    def _resolve_expr(self, node: ParseNode) -> str:
-        """Walk an expression subtree, resolve names, infer types, and annotate nodes."""
+    def _resolve_expr(self, node: ParseNode) -> None:
+        """Walk an expression subtree and resolve every identifier / method call."""
         if node.token is not None:
             if node.label == "IDENTIFIER":
                 self._resolve_identifier(node)
-                return node.data_type or ERROR_TYPE
-            if node.label == "NUMBER":
-                t = "float" if "." in node.token.lexeme else "int"
-                node.data_type = t
-                return t
-            if node.label == "BOOLEAN":
-                node.data_type = "boolean"
-                return "boolean"
-            if node.label == "STRING":
-                lex = node.token.lexeme
-                if lex.startswith("'"):
-                    inner = lex[1:-1]
-                    if len(inner) == 1 or (len(inner) == 2 and inner.startswith("\\")):
-                        node.data_type = "char"
-                        return "char"
-                    self._error(f"Invalid char literal {lex}", node.token)
-                    node.data_type = ERROR_TYPE
-                    return ERROR_TYPE
-                node.data_type = "String"
-                return "String"
-            return node.data_type or ERROR_TYPE
-
-        if node.label == "Expression":
-            if not node.children:
-                node.data_type = ERROR_TYPE
-                return ERROR_TYPE
-            t = self._resolve_expr(node.children[0])
-            node.data_type = t
-            return t
-
-        if node.label == "Primary":
-            inner = _child(node, "Expression")
-            if inner is not None:
-                t = self._resolve_expr(inner)
-            elif node.children:
-                t = self._resolve_expr(node.children[0])
-            else:
-                t = ERROR_TYPE
-            node.data_type = t
-            return t
-
-        if node.label == "Unary":
-            t = self._check_unary(node)
-            node.data_type = t
-            return t
-
-        if node.label in _BINARY_LABELS:
-            t = self._check_binary(node)
-            node.data_type = t
-            return t
+            return
 
         if node.label == "Postfix":
-            return self._resolve_postfix(node)
+            self._resolve_postfix(node)
+            return
 
         for child in node.children:
             self._resolve_expr(child)
-        return node.data_type or ERROR_TYPE
 
-    def _check_unary(self, node: ParseNode) -> str:
-        if len(node.children) < 2 or node.children[0].token is None:
-            return ERROR_TYPE
-        op_tok = node.children[0].token
-        operand_type = self._resolve_expr(node.children[1])
-        if operand_type == ERROR_TYPE:
-            return ERROR_TYPE
-        if op_tok.lexeme == "!":
-            if operand_type != "boolean":
-                self._error(
-                    f"Logical operator '!' requires a boolean operand, but found {operand_type}",
-                    op_tok,
-                )
-                return ERROR_TYPE
-            return "boolean"
-        if operand_type not in _NUMERIC_TYPES:
-            self._error(
-                f"Unary operator '{op_tok.lexeme}' requires a numeric operand, but found {operand_type}",
-                op_tok,
-            )
-            return ERROR_TYPE
-        return operand_type
-
-    def _check_binary(self, node: ParseNode) -> str:
-        if len(node.children) < 3 or node.children[1].token is None:
-            return ERROR_TYPE
-        left_type = self._resolve_expr(node.children[0])
-        op_tok = node.children[1].token
-        right_type = self._resolve_expr(node.children[2])
-        op = op_tok.lexeme
-
-        if left_type == ERROR_TYPE or right_type == ERROR_TYPE:
-            return ERROR_TYPE
-
-        if node.label in ("Additive", "Multiplicative"):
-            if left_type not in _NUMERIC_TYPES or right_type not in _NUMERIC_TYPES:
-                self._error(
-                    f"Arithmetic operator '{op}' requires numeric operands, "
-                    f"but found {left_type} and {right_type}",
-                    op_tok,
-                )
-                return ERROR_TYPE
-            return "float" if "float" in (left_type, right_type) else "int"
-
-        if node.label == "Relational":
-            if left_type not in _NUMERIC_TYPES or right_type not in _NUMERIC_TYPES:
-                self._error(
-                    f"Comparison operator '{op}' requires numeric operands, "
-                    f"but found {left_type} and {right_type}",
-                    op_tok,
-                )
-                return ERROR_TYPE
-            return "boolean"
-
-        if node.label == "Equality":
-            if not (is_compatible(left_type, right_type) or is_compatible(right_type, left_type)):
-                self._error(
-                    f"Comparison operator '{op}' requires compatible operands, "
-                    f"but found {left_type} and {right_type}",
-                    op_tok,
-                )
-                return ERROR_TYPE
-            return "boolean"
-
-        # LogicalAnd / LogicalOr
-        if left_type != "boolean" or right_type != "boolean":
-            self._error(
-                f"Logical operator '{op}' requires boolean operands, "
-                f"but found {left_type} and {right_type}",
-                op_tok,
-            )
-            return ERROR_TYPE
-        return "boolean"
-
-    def _resolve_postfix(self, node: ParseNode) -> str:
+    def _resolve_postfix(self, node: ParseNode) -> None:
         inner = node.children[0]
         op = node.children[1] if len(node.children) > 1 else None
         op_type = op.token.type if op is not None and op.token is not None else None
@@ -730,10 +453,8 @@ class SemanticAnalyzer:
         if op_type is TokenType.LPAR:
             callee = self._callee_identifier(inner)
             method_entry: SymbolEntry | None = None
-            call_tok: Token | None = None
             if callee is not None and callee.token is not None:
                 tok = callee.token
-                call_tok = tok
                 found = self.symtab.lookup(tok.lexeme)
                 if found is None:
                     self._error(f"Undeclared method '{tok.lexeme}'", tok)
@@ -750,78 +471,24 @@ class SemanticAnalyzer:
                 # obj.method(...): resolve the object / member access instead
                 self._resolve_expr(inner)
                 method_entry = getattr(inner, "symbol", None)
-                call_tok = _first_token(inner)
                 if method_entry is not None and getattr(method_entry, "kind", None) != "method":
                     method_entry = None
-
-            arg_list = _child(node, "ArgList")
-            arg_exprs = _children(arg_list, "Expression") if arg_list is not None else []
-            arg_types = [self._resolve_expr(arg) for arg in arg_exprs]
-
-            if method_entry is None:
-                node.data_type = ERROR_TYPE
-                return ERROR_TYPE
-
-            ret_type = method_entry.return_type or "void"
-            node.symbol = method_entry
-            node.data_type = ret_type
-
-            expected = method_entry.param_types
-            if len(arg_types) != len(expected):
-                self._error(
-                    f"Method '{method_entry.name}' expects {len(expected)} argument(s), "
-                    f"but got {len(arg_types)}",
-                    call_tok,
-                )
-            else:
-                for idx, (exp_type, act_type) in enumerate(zip(expected, arg_types), start=1):
-                    if not is_compatible(exp_type, act_type):
-                        self._error(
-                            f"Argument {idx} of method '{method_entry.name}' "
-                            f"expects {exp_type}, but found {act_type}",
-                            _first_token(arg_exprs[idx - 1]) or call_tok,
-                        )
-            return ret_type
+            for child in node.children[2:]:
+                self._resolve_expr(child)  # ArgList
 
         elif op_type is TokenType.LSQU:
-            arr_type = self._resolve_expr(inner)
-            idx_expr = _child(node, "Expression")
-            idx_type = self._resolve_expr(idx_expr) if idx_expr is not None else ERROR_TYPE
-            if idx_type != "int" and idx_type != ERROR_TYPE:
-                self._error(
-                    f"Array index must be of type int, but found {idx_type}",
-                    _first_token(idx_expr) if idx_expr is not None else _first_token(inner),
-                )
-            if arr_type == ERROR_TYPE:
-                node.data_type = ERROR_TYPE
-                return ERROR_TYPE
-            if not arr_type.endswith("[]"):
-                self._error(
-                    f"Indexing applied to non-array type {arr_type}",
-                    _first_token(inner),
-                )
-                node.data_type = ERROR_TYPE
-                return ERROR_TYPE
-            elem_type = arr_type[:-2]
-            node.data_type = elem_type
-            return elem_type
+            self._resolve_expr(inner)
+            for child in node.children[2:]:
+                self._resolve_expr(child)  # index expression
 
         elif op_type is TokenType.DOT:
             self._resolve_expr(inner)
             member = node.children[2] if len(node.children) > 2 else None
             self._resolve_member(inner, member, node)
-            if member is not None and member.data_type is not None:
-                node.data_type = member.data_type
-                return member.data_type
-            node.data_type = ERROR_TYPE
-            return ERROR_TYPE
 
         else:
-            last_type = ERROR_TYPE
             for child in node.children:
-                last_type = self._resolve_expr(child)
-            node.data_type = last_type
-            return last_type
+                self._resolve_expr(child)
 
     def _resolve_member(self, obj: ParseNode, member: ParseNode | None, node: ParseNode) -> None:
         """obj.member: if obj is a variable of a declared class type, look the member up."""
@@ -845,6 +512,11 @@ class SemanticAnalyzer:
 
     # ==================================================================
     # MEMBER 5 SECTION: type inference and type checking (Youssef Nasr)
+    # ==================================================================
+    # Runs after Member 4's passes, so identifiers already carry their
+    # symbol and data_type. This walk goes bottom-up, sets data_type on
+    # every expression node and reports type errors. ERROR_TYPE silences
+    # follow-up errors caused by an earlier one.
 
     def _check_types(self, node: ParseNode) -> None:
         if node.token is not None:
