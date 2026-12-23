@@ -1,6 +1,8 @@
 """Mini Java Compiler CLI Entry Point.
 
-Supports Phase 1 (lex), Phase 2 (parse), and Phase 3 (semantic) via --phase.
+Supports running individual phases (--phase lex | parse | semantic) or all
+three phases together (--phase all, or multiple phases via --phases lex parse semantic).
+If no source path is passed, falls back to a default Mini Java sample file.
 """
 from __future__ import annotations
 
@@ -10,6 +12,21 @@ from pathlib import Path
 from typing import Any
 
 from compiler.lexer import Token, TokenType, tokenize
+
+VALID_PHASES = ("lex", "parse", "semantic")
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_SAMPLE_CANDIDATES = (
+    PROJECT_ROOT / "tests" / "phase3_tests.txt",
+    PROJECT_ROOT / "tests" / "phase2_tests.txt",
+    PROJECT_ROOT / "Phase 1" / "samples" / "phase1_tests.txt",
+)
+
+
+def _resolve_default_source() -> Path | None:
+    for candidate in DEFAULT_SAMPLE_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _load_parser() -> Any:
@@ -85,81 +102,46 @@ def _format_symtab(symtab: Any) -> str:
     return str(symtab)
 
 
-def _run_lex(tokens: list[Token], lex_errors: list[str]) -> tuple[str, int]:
-    sections: list[str] = []
+def _format_lex_section(tokens: list[Token], lex_errors: list[str]) -> tuple[str, int]:
     token_lines = [t.format() for t in tokens if t.type is not TokenType.EOF]
-    sections.append("=== Tokens ===\n" + ("\n".join(token_lines) if token_lines else "(none)"))
-    sections.append("=== Lexical Errors ===\n" + ("\n".join(lex_errors) if lex_errors else "(none)"))
-
+    parts = [
+        "=== Tokens ===\n" + ("\n".join(token_lines) if token_lines else "(none)"),
+        "=== Lexical Errors ===\n" + ("\n".join(lex_errors) if lex_errors else "(none)"),
+    ]
     if lex_errors:
-        sections.append(f"=== Result ===\nLexical analysis failed with {len(lex_errors)} error(s).")
-        return "\n\n".join(sections), 1
+        parts.append(f"=== Phase 1 Result ===\nLexical analysis failed with {len(lex_errors)} error(s).")
+        return "\n\n".join(parts), 1
+    parts.append("=== Phase 1 Result ===\nLexical analysis completed successfully with no errors.")
+    return "\n\n".join(parts), 0
 
-    sections.append("=== Result ===\nLexical analysis completed successfully with no errors.")
-    return "\n\n".join(sections), 0
 
-
-def run_compiler(source: str, phase: str = "lex") -> tuple[str, int]:
-    """Run the Mini Java compiler up to the requested phase."""
-    tokens, lex_errors = tokenize(source)
-
-    if phase == "lex":
-        return _run_lex(tokens, lex_errors)
-
+def _run_parse_step(tokens: list[Token]) -> tuple[Any, list[str], str | None, int | None]:
     try:
         parser_mod = _load_parser()
     except ImportError:
-        return (
-            "Phase 'parse' is not available yet: compiler/parser.py is missing.",
-            2,
-        )
+        return None, [], "Phase 'parse' is not available yet: compiler/parser.py is missing.", 2
 
     parse_fn = getattr(parser_mod, "parse", None)
     if not callable(parse_fn):
         return (
+            None,
+            [],
             "Phase 'parse' is not available yet: compiler.parser.parse() is not defined.",
             2,
         )
 
     tree, syntax_errors = _unpack_parse_result(parse_fn(tokens))
+    return tree, syntax_errors, None, None
 
-    if phase == "parse":
-        sections: list[str] = []
-        if lex_errors:
-            sections.append("=== Lexical Errors ===\n" + "\n".join(lex_errors))
-        if syntax_errors:
-            sections.append("=== Syntax Errors ===\n" + "\n".join(syntax_errors))
-            if tree is not None:
-                sections.append("=== Parse Tree ===\n" + _format_plain_tree(tree))
-            total = len(lex_errors) + len(syntax_errors)
-            sections.append(f"=== Result ===\nSyntax analysis failed with {total} error(s).")
-            return "\n\n".join(sections), 1
 
-        sections.append("=== Parse Tree ===\n" + _format_plain_tree(tree))
-        if lex_errors:
-            sections.append(
-                f"=== Result ===\nSyntax analysis finished with {len(lex_errors)} lexical error(s)."
-            )
-            return "\n\n".join(sections), 1
-
-        sections.append("=== Result ===\nSyntax analysis completed successfully with no errors.")
-        return "\n\n".join(sections), 0
-
-    # phase == "semantic"
-    if syntax_errors:
-        sections = []
-        if lex_errors:
-            sections.append("=== Lexical Errors ===\n" + "\n".join(lex_errors))
-        sections.append("=== Syntax Errors ===\n" + "\n".join(syntax_errors))
-        sections.append(
-            "=== Result ===\nSemantic analysis skipped due to syntax error(s)."
-        )
-        return "\n\n".join(sections), 1
-
+def _run_semantic_step(tree: Any) -> tuple[Any, Any, list[str], str | None, int | None]:
     try:
         semantic_mod = _load_semantic()
     except ImportError:
         return (
+            None,
+            None,
+            [],
             "Phase 'semantic' is not available yet: compiler/semantic.py is missing.",
             2,
         )
@@ -167,51 +149,152 @@ def run_compiler(source: str, phase: str = "lex") -> tuple[str, int]:
     analyze_fn = getattr(semantic_mod, "analyze", None)
     if not callable(analyze_fn):
         return (
+            None,
+            None,
+            [],
             "Phase 'semantic' is not available yet: compiler.semantic.analyze() is not defined.",
             2,
         )
 
     annotated_tree, symtab, semantic_errors = _unpack_semantic_result(analyze_fn(tree))
+    return annotated_tree, symtab, semantic_errors, None, None
 
-    sections = []
-    if lex_errors:
-        sections.append("=== Lexical Errors ===\n" + "\n".join(lex_errors))
-    sections.append("=== Symbol Table Dump ===\n" + _format_symtab(symtab))
-    sections.append("=== Annotated Parse Tree ===\n" + _format_annotated_tree(annotated_tree))
-    sections.append(
-        "=== Semantic Errors ===\n"
-        + ("\n".join(semantic_errors) if semantic_errors else "(none)")
-    )
 
-    if lex_errors or semantic_errors:
-        total = len(lex_errors) + len(semantic_errors)
-        sections.append(f"=== Result ===\nSemantic analysis failed with {total} error(s).")
-        return "\n\n".join(sections), 1
+def run_compiler(
+    source: str,
+    phase: str = "all",
+    phases: list[str] | None = None,
+) -> tuple[str, int]:
+    """Run the Mini Java compiler for a single phase, 'all', or an explicit list of phases."""
+    if phases:
+        selected = list(dict.fromkeys(phases))
+    elif phase == "all":
+        selected = ["lex", "parse", "semantic"]
+    else:
+        selected = [phase]
 
-    sections.append("=== Result ===\nSemantic analysis completed successfully with no errors.")
-    return "\n\n".join(sections), 0
+    tokens, lex_errors = tokenize(source)
+    sections: list[str] = []
+    exit_code = 0
+
+    tree: Any = None
+    syntax_errors: list[str] = []
+    parsed = False
+
+    def ensure_parsed() -> str | None:
+        nonlocal tree, syntax_errors, parsed, exit_code
+        if parsed:
+            return None
+        tree, syntax_errors, err_msg, err_code = _run_parse_step(tokens)
+        parsed = True
+        if err_msg is not None:
+            exit_code = err_code if err_code is not None else 2
+            return err_msg
+        return None
+
+    for current in selected:
+        if current == "lex":
+            lex_text, lex_code = _format_lex_section(tokens, lex_errors)
+            sections.append(lex_text)
+            if lex_code != 0:
+                exit_code = max(exit_code, lex_code)
+
+        elif current == "parse":
+            err_msg = ensure_parsed()
+            if err_msg is not None:
+                sections.append(err_msg)
+                break
+
+            parse_parts: list[str] = []
+            if syntax_errors:
+                parse_parts.append("=== Syntax Errors ===\n" + "\n".join(syntax_errors))
+            parse_parts.append("=== Parse Tree ===\n" + _format_plain_tree(tree))
+            total = len(lex_errors) + len(syntax_errors)
+            if syntax_errors or lex_errors:
+                parse_parts.append(
+                    f"=== Phase 2 Result ===\nSyntax analysis completed with {total} error(s)."
+                )
+                exit_code = max(exit_code, 1)
+            else:
+                parse_parts.append(
+                    "=== Phase 2 Result ===\nSyntax analysis completed successfully with no errors."
+                )
+            sections.append("\n\n".join(parse_parts))
+
+        elif current == "semantic":
+            err_msg = ensure_parsed()
+            if err_msg is not None:
+                sections.append(err_msg)
+                break
+
+            if syntax_errors:
+                sections.append(
+                    "=== Syntax Errors ===\n"
+                    + "\n".join(syntax_errors)
+                    + "\n\n=== Phase 3 Result ===\nSemantic analysis skipped due to syntax error(s)."
+                )
+                exit_code = max(exit_code, 1)
+                continue
+
+            annotated_tree, symtab, semantic_errors, sem_err_msg, sem_code = _run_semantic_step(tree)
+            if sem_err_msg is not None:
+                sections.append(sem_err_msg)
+                exit_code = sem_code if sem_code is not None else 2
+                break
+
+            sem_parts = [
+                "=== Symbol Table Dump ===\n" + _format_symtab(symtab),
+                "=== Annotated Parse Tree ===\n" + _format_annotated_tree(annotated_tree),
+                "=== Semantic Errors ===\n"
+                + ("\n".join(semantic_errors) if semantic_errors else "(none)"),
+            ]
+            total = len(lex_errors) + len(semantic_errors)
+            if semantic_errors or lex_errors:
+                sem_parts.append(
+                    f"=== Phase 3 Result ===\nSemantic analysis completed with {total} error(s)."
+                )
+                exit_code = max(exit_code, 1)
+            else:
+                sem_parts.append(
+                    "=== Phase 3 Result ===\nSemantic analysis completed successfully with no errors."
+                )
+            sections.append("\n\n".join(sem_parts))
+
+    return "\n\n".join(sections), exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
     arg_parser = argparse.ArgumentParser(
         description="Mini Java Compiler CLI (Phases 1, 2, and 3)"
     )
-    arg_parser.add_argument("source", help="Path to the Mini Java source file")
+    arg_parser.add_argument(
+        "source",
+        nargs="?",
+        help="Path to the Mini Java source file (defaults to the sample test file)",
+    )
     arg_parser.add_argument(
         "--phase",
-        choices=["lex", "parse", "semantic"],
-        default="lex",
-        help="Run compiler up to the specified phase (default: lex)",
+        choices=["lex", "parse", "semantic", "all"],
+        default="all",
+        help="Run a single phase or all 3 phases in order (default: all)",
+    )
+    arg_parser.add_argument(
+        "--phases",
+        nargs="+",
+        choices=list(VALID_PHASES),
+        metavar="PHASE",
+        help="Explicitly pass one or more phases in order, e.g. --phases lex parse semantic",
     )
     args = arg_parser.parse_args(argv)
 
-    path = Path(args.source)
-    if not path.is_file():
-        print(f"Error: Source file not found: {args.source}", file=sys.stderr)
+    path = Path(args.source) if args.source else _resolve_default_source()
+    if path is None or not path.is_file():
+        target = args.source or "<default sample file>"
+        print(f"Error: Source file not found: {target}", file=sys.stderr)
         return 2
 
     source_code = path.read_text(encoding="utf-8-sig")
-    output, code = run_compiler(source_code, phase=args.phase)
+    output, code = run_compiler(source_code, phase=args.phase, phases=args.phases)
     print(output)
     return code
 
